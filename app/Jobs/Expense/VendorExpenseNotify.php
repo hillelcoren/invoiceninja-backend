@@ -21,6 +21,7 @@ use App\Models\VendorContact;
 use App\Repositories\ActivityRepository;
 use App\Services\Email\Email;
 use App\Services\Email\EmailObject;
+use App\Services\Pdf\Purify;
 use App\Utils\Ninja;
 use App\Utils\Number;
 use App\Utils\Traits\MakesDates;
@@ -67,6 +68,14 @@ class VendorExpenseNotify implements ShouldQueue
 
         $payment_type = $this->expense->payment_type_id ? (new PaymentType())->name($this->expense->payment_type_id) : '';
 
+        // Public notes only, never private notes. Sanitized as on save, and blank when they hold no text.
+        $public_notes = '';
+
+        if (strlen(trim(strip_tags($this->expense->public_notes ?? ''))) > 0) {
+            // Newlines are dropped so the markdown parser can't break the notes out of their line.
+            $public_notes = Purify::clean(str_replace(["\r", "\n"], '', nl2br($this->expense->public_notes)), true);
+        }
+
         $variables = [
             ':amount' => Number::formatMoney($this->expense->amount, $contact->vendor),
             ':contact' => $contact->present()->name(),
@@ -74,13 +83,14 @@ class VendorExpenseNotify implements ShouldQueue
             ':payment_date' => $this->translateDate($this->expense->payment_date, $this->expense->company->date_format(), $this->expense->vendor->locale()),
             ':transaction_reference' => $this->expense->transaction_reference ?? '',
             ':payment_type' => $payment_type,
+            ':public_notes' => $public_notes,
             ':number' => $this->expense->number,
         ];
 
         $body = ctrans('texts.vendor_notification_body');
 
         // Leave out the bracketed line of a blank value, whatever the locale's wording around it.
-        foreach ([':payment_type', ':transaction_reference'] as $key) {
+        foreach ([':payment_type', ':transaction_reference', ':public_notes'] as $key) {
             if (strlen($variables[$key]) == 0) {
                 $body = preg_replace('/\s*<br\s*\/?>\s*\[[^\]]*' . $key . '\s*\]/', '', $body);
             }

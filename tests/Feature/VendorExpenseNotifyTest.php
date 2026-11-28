@@ -79,6 +79,7 @@ class VendorExpenseNotifyTest extends TestCase
         $this->expense->payment_type_id = null;
         $this->expense->payment_date = now()->format('Y-m-d');
         $this->expense->transaction_reference = null;
+        $this->expense->public_notes = null;
         $this->expense->save();
 
         (new VendorExpenseNotify($this->expense->fresh(), $this->company->db))->handle();
@@ -107,6 +108,63 @@ class VendorExpenseNotifyTest extends TestCase
             return str_starts_with($job->email_object->body, 'Zahlung')
                 && ! str_contains($job->email_object->body, 'Transaktionsreferenz')
                 && ! str_contains($job->email_object->body, '<br>');
+        });
+    }
+
+    public function testVendorNotificationIncludesPublicNotes()
+    {
+        Queue::fake();
+
+        $this->expense->vendor_id = $this->vendor->id;
+        $this->expense->payment_date = now()->format('Y-m-d');
+        $this->expense->public_notes = "Paid in full.\n\n# Quote the invoice number on your receipt.";
+        $this->expense->private_notes = 'Internal only';
+        $this->expense->save();
+
+        (new VendorExpenseNotify($this->expense->fresh(), $this->company->db))->handle();
+
+        Queue::assertPushed(Email::class, function (Email $job) {
+            $job->initModels()->setDefaults();
+
+            return str_contains($job->email_object->body, '[Notes: Paid in full.<br><br># Quote the invoice number on your receipt.]')
+                && ! str_contains($job->email_object->body, 'Internal only');
+        });
+    }
+
+    public function testVendorNotificationSanitizesPublicNotes()
+    {
+        Queue::fake();
+
+        $this->expense->vendor_id = $this->vendor->id;
+        $this->expense->payment_date = now()->format('Y-m-d');
+        $this->expense->public_notes = '<p>Paid in full</p><script>alert(1)</script>';
+        $this->expense->save();
+
+        (new VendorExpenseNotify($this->expense->fresh(), $this->company->db))->handle();
+
+        Queue::assertPushed(Email::class, function (Email $job) {
+            $job->initModels()->setDefaults();
+
+            return str_contains($job->email_object->body, '<p>Paid in full</p>')
+                && ! str_contains($job->email_object->body, '<script>');
+        });
+    }
+
+    public function testVendorNotificationLeavesOutBlankPublicNotes()
+    {
+        Queue::fake();
+
+        $this->expense->vendor_id = $this->vendor->id;
+        $this->expense->payment_date = now()->format('Y-m-d');
+        $this->expense->transaction_reference = 'REF-123';
+        $this->expense->public_notes = '<p></p>';
+        $this->expense->save();
+
+        (new VendorExpenseNotify($this->expense->fresh(), $this->company->db))->handle();
+
+        Queue::assertPushed(Email::class, function (Email $job) {
+            return ! str_contains($job->email_object->body, 'Notes')
+                && str_ends_with($job->email_object->body, '[Transaction Reference: REF-123]');
         });
     }
 

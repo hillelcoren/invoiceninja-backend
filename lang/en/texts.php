@@ -6595,6 +6595,8 @@ $lang = array(
     'order_reference_help' => 'The buyer\'s reference for this order.',
     'payment_types' => 'Payment Types',
     'payment_types_help' => 'Choose which payment types are selectable in the UI',
+    'default_task_description' => 'Default Task Description',
+    'default_task_description_help' => 'New tasks start with this description',
 );
 
 return $lang;
